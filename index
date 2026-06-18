@@ -1,0 +1,535 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport"
+content="width=device-width,initial-scale=1.0">
+
+<title>My Camera Roll</title>
+
+<style>
+
+body{
+    margin:0;
+    background:black;
+    color:white;
+    font-family:-apple-system,sans-serif;
+}
+
+header{
+    text-align:center;
+    font-size:24px;
+    padding:15px;
+}
+
+#cameraContainer{
+    position:relative;
+}
+
+video{
+    width:100%;
+    max-height:70vh;
+    object-fit:cover;
+    background:black;
+}
+
+.controls{
+    display:flex;
+    justify-content:center;
+    gap:10px;
+    padding:15px;
+}
+
+button{
+    border:none;
+    border-radius:50px;
+    padding:15px 20px;
+    background:#007aff;
+    color:white;
+    font-size:16px;
+    touch-action:manipulation;
+}
+
+#captureButton{
+    width:80px;
+    height:80px;
+    border-radius:50%;
+    font-size:18px;
+}
+
+canvas{
+    display:none;
+}
+
+.gallery{
+    display:grid;
+    grid-template-columns:
+    repeat(auto-fill,minmax(120px,1fr));
+    gap:4px;
+    padding:4px;
+}
+
+.item img{
+    width:100%;
+    aspect-ratio:1;
+    object-fit:cover;
+    cursor:pointer;
+}
+
+#viewer{
+    display:none;
+    position:fixed;
+    left:0;
+    top:0;
+    width:100%;
+    height:100%;
+    background:black;
+    justify-content:center;
+    align-items:center;
+    flex-direction:column;
+    z-index:100;
+}
+
+#deleteAllButton{
+    position:fixed;
+    right:20px;
+    bottom:20px;
+    border-radius:50%;
+    width:70px;
+    height:70px;
+    background:red;
+}
+
+</style>
+</head>
+
+<body>
+
+<div id="viewer"></div>
+
+<button
+id="deleteAllButton"
+onclick="deleteAll()">
+🗑
+</button>
+
+<header>
+📷 My Camera Roll
+</header>
+
+<div id="cameraContainer">
+
+<video
+id="video"
+autoplay
+playsinline>
+</video>
+
+</div>
+
+<div class="controls">
+
+<button id="switchButton">
+カメラ切替
+</button>
+
+<button id="captureButton">
+📷
+</button>
+
+</div>
+
+<canvas id="canvas"></canvas>
+
+<div
+class="gallery"
+id="gallery">
+</div>
+
+<script>
+let facingMode = "environment";
+let stream;
+let db;
+let currentImage = null;
+
+const video =
+document.getElementById("video");
+
+const canvas =
+document.getElementById("canvas");
+
+const gallery =
+document.getElementById("gallery");
+
+const switchButton =
+document.getElementById("switchButton");
+
+const captureButton =
+document.getElementById("captureButton");
+
+const viewer =
+document.getElementById("viewer");
+
+startCamera();
+
+async function startCamera(){
+
+    try{
+
+        if(stream){
+
+            stream
+            .getTracks()
+            .forEach(
+                track=>track.stop()
+            );
+
+        }
+
+        stream =
+        await navigator
+        .mediaDevices
+        .getUserMedia({
+
+            video:{
+                facingMode:facingMode
+            },
+
+            audio:false
+
+        });
+
+        video.srcObject = stream;
+
+    }
+
+    catch(err){
+
+        console.error(err);
+
+        alert(
+            "カメラを起動できません。\n" +
+            err.message
+        );
+
+    }
+
+}
+
+switchButton.onclick = ()=>{
+
+    facingMode =
+    facingMode === "environment"
+    ? "user"
+    : "environment";
+
+    startCamera();
+
+};
+
+const request =
+indexedDB.open(
+    "MyCameraRollDB",
+    1
+);
+
+request.onupgradeneeded = e=>{
+
+    db = e.target.result;
+
+    if(
+        !db.objectStoreNames.contains(
+            "photos"
+        )
+    ){
+
+        db.createObjectStore(
+            "photos",
+            {
+                keyPath:"id",
+                autoIncrement:true
+            }
+        );
+
+    }
+
+};
+
+request.onsuccess = e=>{
+
+    db = e.target.result;
+
+    loadImages();
+
+};
+
+request.onerror = e=>{
+
+    console.error(
+        "DB Error",
+        e
+    );
+
+};
+
+captureButton.onclick = ()=>{
+
+    if(!video.videoWidth)
+    return;
+
+    const ctx =
+    canvas.getContext("2d");
+
+    canvas.width =
+    video.videoWidth;
+
+    canvas.height =
+    video.videoHeight;
+
+    ctx.drawImage(
+        video,
+        0,
+        0,
+        canvas.width,
+        canvas.height
+    );
+
+    const imageData =
+    canvas.toDataURL(
+        "image/jpeg",
+        0.95
+    );
+
+    saveImage(
+        imageData
+    );
+
+};
+function saveImage(src){
+
+    if(!db)
+    return;
+
+    const transaction =
+    db.transaction(
+        ["photos"],
+        "readwrite"
+    );
+
+    const store =
+    transaction.objectStore(
+        "photos"
+    );
+
+    const req =
+    store.add({
+
+        image:src,
+        date:Date.now()
+
+    });
+
+    req.onsuccess = e=>{
+
+        addImage(
+            src,
+            e.target.result
+        );
+
+    };
+
+}
+
+function loadImages(){
+
+    gallery.innerHTML = "";
+
+    const transaction =
+    db.transaction(
+        ["photos"],
+        "readonly"
+    );
+
+    const store =
+    transaction.objectStore(
+        "photos"
+    );
+
+    store.openCursor().onsuccess =
+    e=>{
+
+        const cursor =
+        e.target.result;
+
+        if(cursor){
+
+            addImage(
+                cursor.value.image,
+                cursor.value.id
+            );
+
+            cursor.continue();
+
+        }
+
+    };
+
+}
+
+function addImage(src,id){
+
+    const div =
+    document.createElement("div");
+
+    div.className =
+    "item";
+
+    const img =
+    document.createElement("img");
+
+    img.src = src;
+
+    img.onclick = ()=>{
+
+        openViewer(
+            src,
+            id
+        );
+
+    };
+
+    div.appendChild(img);
+
+    gallery.prepend(div);
+
+}
+
+function openViewer(src,id){
+
+    currentImage = id;
+
+    viewer.innerHTML = `
+
+    <img
+    src="${src}"
+    style="
+    width:95%;
+    max-height:70vh;
+    object-fit:contain;
+    ">
+
+    <div
+    style="
+    display:flex;
+    gap:10px;
+    margin-top:20px;
+    ">
+
+    <button
+    onclick="downloadCurrent()">
+    ダウンロード
+    </button>
+
+    <button
+    onclick="deleteCurrent()">
+    削除
+    </button>
+
+    <button
+    onclick="closeViewer()">
+    閉じる
+    </button>
+
+    </div>
+
+    `;
+
+    viewer.style.display =
+    "flex";
+
+}
+
+function closeViewer(){
+
+    viewer.style.display =
+    "none";
+
+}
+
+function downloadCurrent(){
+
+    const img =
+    viewer.querySelector("img");
+
+    const a =
+    document.createElement("a");
+
+    a.href =
+    img.src;
+
+    a.download =
+    "photo.jpg";
+
+    a.click();
+
+}
+
+function deleteCurrent(){
+
+    if(
+        currentImage === null
+    )
+    return;
+
+    const transaction =
+    db.transaction(
+        ["photos"],
+        "readwrite"
+    );
+
+    transaction
+    .objectStore("photos")
+    .delete(currentImage);
+
+    transaction.oncomplete =
+    ()=>{
+
+        loadImages();
+
+        closeViewer();
+
+    };
+
+}
+
+function deleteAll(){
+
+    if(
+        !confirm(
+            "すべて削除しますか？"
+        )
+    )
+    return;
+
+    const transaction =
+    db.transaction(
+        ["photos"],
+        "readwrite"
+    );
+
+    transaction
+    .objectStore("photos")
+    .clear();
+
+    transaction.oncomplete =
+    ()=>{
+
+        loadImages();
+
+    };
+
+}
+</script>
+
+</body>
+</html>
